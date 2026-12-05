@@ -1,31 +1,65 @@
-// Board View on the website. The page's own calls (live.js request) are answered from the robot
-// cells' shared copy (TM5S tm5s_mcp/stand_sync.py), filtered and paged the way the cell's service does
-// (tm5s_mcp/point_measurements.py overview and point). Robot commands are refused here.
-// New results arrive by Realtime; after a lost connection or a sleeping tab the page asks for
-// everything changed since the newest change it holds.
+// Board View V3 on the website (J23). V3 makes every call through one place (tools/board-view-v3/api.js, which calls
+// fetch); here fetch is answered from the robot cells' shared copy (TM5S tm5s_mcp/stand_sync.py), filtered and paged
+// the way the cell's service does (tm5s_mcp/point_measurements.py overview and point). Every press that would move a
+// robot or change a board is refused, and says why where the person is looking. Nothing is hidden: V3's controls stay.
+// New results arrive by Realtime; after a lost connection or a sleeping tab the page asks for everything changed since
+// the newest change it holds.
 (function () {
   const ROBOT_ONLY = 'Robot actions run on the robot cell. This website shows saved boards and results.';
   const EDIT_ONLY = 'Changes to a board are made on a robot cell. This website shows saved boards and results.';
-  // Every call Board View makes to a cell, and what the website does with it. tests/test_stand_sync.py
-  // fails when the page makes a call listed in none of these (BV-359 and BV-360 were such calls).
-  const ANSWERED = ['/api/boards', '/api/measurements', '/api/measurements/overview', '/api/measurements/point',
-    '/api/golden-capture', '/api/app-verification', '/api/board-heights', '/api/test-plans', '/api/verification-selection'];
-  const BOARD_EDITS = ['/api/component-name', '/api/pinout-orientation', '/api/part-not-tested', '/api/point-not-tested',
-    '/api/small-parts/fix', '/api/small-parts/undo', '/api/vias/fix', '/api/vias/undo', '/api/test-points/fix', '/api/test-points/undo', '/api/corner-review'];
-  const ROBOT_CALLS = ['/api/app-mode', '/api/measurements/start', '/api/measurements/reference', '/api/measurements/huntron',
-    '/api/golden-capture/preview', '/api/golden-capture/continue', '/api/golden-capture/retest-flat', '/api/test-plans/prepare',
-    '/api/test-plans/verify', '/api/test-plans/master', '/api/test-plans/preview', '/api/test-plans/save',
-    '/api/test-plans/deliver', '/api/board-heights/save',
-    // Four more the page makes, refused here on purpose since 2026-11-23 (tests/test_stand_sync.py was red on them from
-    // 2026-11-04): a landing check and Stop act on the robot; the "missed or not yet read" list is the cell's own
-    // answer, not sent to the website; and the robot pill's /api/state is never asked here (live.js skips it).
-    '/api/landing-check', '/api/stop', '/api/measurements/missing', '/api/state'];
-  const OLD_RUN = 'A whole run record opens on the robot cell. Its readings are in Show saved points.';
+  const CELL_ONLY = 'This is read on the robot cell itself. This website shows saved boards and results.';
+  // Every call V3 makes, and what the website does with it: 'GET /api/x' or 'POST /api/x'; a name ending in '/' is
+  // a family (/api/jobs/<id>). tests/test_stand_sync.py fails when V3 makes a call listed in none of these.
+  const ANSWERED = ['GET /api/measurements', 'GET /api/measurements/overview', 'GET /api/measurements/point',
+    'GET /api/golden-capture', 'GET /api/app-verification', 'GET /api/board-heights', 'GET /api/test-plans',
+    'GET /api/v3/home', 'GET /api/v3/tests', 'GET /api/v3/tests/points', 'GET /api/v3/notes', 'GET /api/v3/known-repairs',
+    'GET /api/chip-facts', 'GET /api/chip-places', 'GET /api/nets', 'GET /api/connections', 'GET /api/v3/connections',
+    // Answered on this page only, as before: the sample choice and the tool shown are this person's view.
+    'POST /api/verification-selection'];
+  // Reads only a cell can answer: the robot's own state, its cameras, its jobs, a board under test's live plan.
+  const CELL_READS = ['GET /api/state', 'GET /api/alignment', 'GET /api/app-mode', 'GET /api/board-run', 'GET /api/board-setup',
+    'GET /api/cell-settings', 'GET /api/commands', 'GET /api/connections/net', 'GET /api/corner-review/',
+    'GET /api/golden-capture/retest-flat', 'GET /api/gantry', 'GET /api/gantry/aim',
+    'GET /api/gantry/height-spots', 'GET /api/gantry/huntron', 'GET /api/gantry/needle-pad', 'GET /api/golden-capture/continue',
+    'GET /api/jobs/', 'GET /api/measurements/huntron', 'GET /api/measurements/missing', 'GET /api/pad-review',
+    'GET /api/part-check', 'GET /api/photo-progress', 'GET /api/probe-check', 'GET /api/runs/', 'GET /api/test-plans/master',
+    'GET /api/v3/fault', 'GET /api/v3/fault/traces', 'GET /api/v3/handmm', 'GET /api/v3/meter-run', 'GET /api/v3/missed-points',
+    'GET /api/v3/tests/by-hand', 'GET /api/v3/tests/plan', 'GET /api/v3/tests/readings', 'GET /api/v3/understanding/readings',
+    'GET /api/zones'];
+  const BOARD_EDITS = ['POST /api/board-heights/save', 'POST /api/board-setup', 'POST /api/chip-legs-agree', 'POST /api/chip-number',
+    'POST /api/component-name', 'POST /api/connections/correct', 'POST /api/corner-review', 'POST /api/corner-review/',
+    'POST /api/pad-review', 'POST /api/part-confirm', 'POST /api/part-marking', 'POST /api/part-not-tested', 'POST /api/parts',
+    'POST /api/pinout-orientation', 'POST /api/point-not-tested', 'POST /api/prepare-leg-review', 'POST /api/small-parts/classify', 'POST /api/small-parts/fix',
+    'POST /api/test-plans/save', 'POST /api/v3/connections/', 'POST /api/v3/fault/repair', 'POST /api/v3/known-repairs', 'POST /api/v3/notes', 'POST /api/v3/tests'];
+  const ROBOT_CALLS = ['POST /api/alignment', 'POST /api/app-verification', 'POST /api/board-run', 'POST /api/cell-settings',
+    'POST /api/gantry/aim', 'POST /api/gantry/huntron', 'POST /api/gantry/needle-pad', 'POST /api/gantry/no-focus',
+    'POST /api/golden-capture/carry-on', 'POST /api/golden-capture/continue', 'POST /api/golden-capture/retest-flat', 'POST /api/jobs', 'POST /api/jobs/', 'POST /api/landing-check', 'POST /api/laser-spots',
+    'POST /api/lighting-preview', 'POST /api/measurements/reference', 'POST /api/measurements/start', 'POST /api/needle-tip',
+    'POST /api/photograph', 'POST /api/photograph/use', 'POST /api/probe-check', 'POST /api/restart-now', 'POST /api/stop',
+    'POST /api/test-plans/prepare', 'POST /api/test-plans/preview', 'POST /api/test-plans/verify', 'POST /api/v3/handmm',
+    'POST /api/v3/job-check'];
+  // V3's own click log goes to the cell's service; on the website it is let go without a word.
+  const QUIET = ['POST /api/v3/clicks'];
+  // Answers sent once per board (side '*') and once per side; anything else here is per side.
+  const BOARD_WIDE = ['/api/v3/notes', '/api/v3/tests', '/api/v3/known-repairs', '/api/connections'];
+  const OLD_RUN = 'A whole run record opens on the robot cell. Its readings are in the Results.';
   const IV_MESSAGE = 'Saved raw IV readings across all matching runs; reference acceptance is shown separately.';
   // Catch-up looks back this far: a row written just before the newest one seen may commit after it.
   // The live channel delivers changes a moment after it says it is connected (seen 2026-10-10: a change
   // in that moment waited for the safety pass), so a page catches up again READY_MS after connecting.
   const LOOK_BACK_MS = 5000, READY_MS = 3000, SAFETY_MS = 10000, CELL_STALE_MS = 10 * 60 * 1000;
+
+  // Which list a call is in: the exact name, else the family it starts with.
+  function listed(list, method, path) {
+    const name = method + ' ' + path;
+    return list.includes(name) || list.some(entry => entry.endsWith('/') && name.startsWith(entry) && name.length > entry.length);
+  }
+  function kindOf(method, path) {
+    for (const [kind, list] of [['answered', ANSWERED], ['quiet', QUIET], ['cell', CELL_READS], ['edit', BOARD_EDITS], ['robot', ROBOT_CALLS]])
+      if (listed(list, method, path)) return kind;
+    return null;
+  }
+  function reasonOf(kind) { return kind === 'edit' ? EDIT_ONLY : kind === 'cell' ? CELL_ONLY : ROBOT_ONLY; }
 
   // ---- what the cell's service computes, done the same way here ---------------------------------
   function matchesQuery(row, query) {
@@ -44,7 +78,9 @@
     const side = params.get('side'), reference = params.get('reference_connection') || 'GND';
     const group = params.get('group') || 'test_point', groups = group === 'all' ? null : new Set(group.split(',').filter(Boolean));
     const traceFilter = params.get('trace_filter') || (params.get('flat_only') === 'true' ? 'flat' : 'all'), flatOnly = traceFilter === 'flat';
-    const offset = Number(params.get('offset') || 0), limit = Number(params.get('limit') || 25), q = params.get('q') || '';
+    // every=1: the whole side in one answer, as V3 reads it (the cell's service does the same).
+    const every = ['1', 'true'].includes(params.get('every'));
+    const offset = Number(params.get('offset') || 0), limit = every ? Infinity : Number(params.get('limit') || 25), q = params.get('q') || '';
     const query = q.trim().toLowerCase();
     const summary = {points_total: 0, points_recorded: 0, points_complete: 0, points_missing: 0, points_excluded: 0,
       accepted_points: 0, run_count: 0, flat_points: 0, nonflat_points: 0};
@@ -69,7 +105,7 @@
     }
     summary.run_count = runs.size;
     return {board, side, tool: 'huntron', kind: 'iv', reference_connection: reference, group, q, flat_only: flatOnly,
-      trace_filter: traceFilter, summary, total: rows.length, offset, limit,
+      trace_filter: traceFilter, summary, total: rows.length, offset, limit: every ? rows.length : limit,
       matching_point_ids: matching.map(row => row.point_id), matching_count: matching.length,
       retest_settings: null, retest_blocker: ROBOT_ONLY, rows: rows.slice(offset, offset + limit),
       warnings: meta?.warnings || [], latest_capture: meta?.latest_capture || null, message: IV_MESSAGE};
@@ -107,18 +143,26 @@
   function clearance(saved, photo) { return saved.photo_url ? {...saved, photo_url: photo || null} : saved; }
 
   function withoutRunLinks(value) {
-    // A finished capture opens its whole run on the cell; here its readings show in Show saved points.
+    // A finished capture opens its whole run on the cell; here its readings show in Results.
     if (Array.isArray(value)) return value.map(withoutRunLinks);
     if (!value || typeof value !== 'object') return value;
     return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'measurement_run').map(([key, item]) => [key, withoutRunLinks(item)]));
   }
 
-  if (typeof module !== 'undefined') { module.exports = {overview, point, matchesQuery, clearance, ANSWERED, BOARD_EDITS, ROBOT_CALLS}; return; }
+  if (typeof module !== 'undefined') {
+    module.exports = {overview, point, matchesQuery, clearance, kindOf, ANSWERED, CELL_READS, BOARD_EDITS, ROBOT_CALLS, QUIET,
+      ROBOT_ONLY, EDIT_ONLY, CELL_ONLY};
+    return;
+  }
 
   // ---- the shared copy, held in this tab ---------------------------------------------------------
   const C = window.TM5S_REMOTE_CONFIG, sb = window.supabase.createClient(C.url, C.anonKey), board = C.board;
+  // V3 opens another board or Home at this page (core.js go()), not at the cell's /board-view-v3.html.
+  window.TM5S_PAGE = 'board.html';
+  // The side the address names opens (board_view_v3.WEBSITE_SIDE reads it as the page starts).
+  window.TM5S_REMOTE_SIDE = C.side || null;
   const snaps = new Map(), rowSets = new Map(), readingSets = new Map(), cells = new Map();
-  let newest = null, online = false, revision = C.revision, tool = null, refreshing = null;
+  let newest = null, online = false, revision = C.revision, tool = null, refreshing = null, fresh = false;
 
   function seen(at) { if (at && (!newest || at > newest)) newest = at; }
   function fail(error) {
@@ -137,6 +181,11 @@
       seen(data?.updated_at);
       return data ? data.body : null;
     });
+  }
+  async function shared(stand, side, path, what) {
+    const saved = await snapshot(stand, side, path);
+    if (saved == null) throw new Error(what + ' has not been shared from a robot cell yet.');
+    return saved;
   }
   function rows(side, reference) {
     return remember(rowSets, side + '|' + reference, async () => {
@@ -170,26 +219,37 @@
       message: 'Your choice on this website only. It does not change the robot cell.'};
   }
 
-  async function request(url, body) {
-    const address = new URL(url, location.href), path = address.pathname, params = address.searchParams, side = params.get('side');
-    if (body) {
+  // The boards list for V3's board picker: the shared boards only, each side's photo the shared thumbnail.
+  async function home() {
+    const saved = await shared('*', '*', '/api/v3/home', 'The boards list');
+    const {data: stands, error} = await sb.from('stands').select('id,thumbnails');
+    if (error) throw fail(error);
+    const thumbs = Object.fromEntries((stands || []).map(row => [row.id, row.thumbnails || {}]));
+    const names = [...new Set(Object.values(thumbs).flatMap(t => Object.values(t)))];
+    const links = names.length ? await window.tm5sSignedLinks(sb, names) : {};
+    const boards = (saved.boards || []).filter(b => thumbs[b.id]).map(b => ({...b, sides: Object.fromEntries(Object.entries(b.sides || {})
+      .map(([side, row]) => [side, {...row, photo: row.photo ? (links[thumbs[b.id][side]] || null) : null}]))}));
+    return {boards};
+  }
+
+  async function answer(method, path, params, body) {
+    const side = params.get('side');
+    if (method === 'POST') {
       if (path === '/api/verification-selection') return {selection: body.selection, saved: false};
       if (path === '/api/app-verification' && body.action === 'set_tool') {
         tool = {tool: body.tool, power_state: body.power_state || 'off', reference_connection: body.reference_connection || 'GND'};
         const saved = await snapshot(board, body.side, '/api/app-verification');
         return {run: withoutRunLinks(saved?.run ?? null), current_tool: viewerTool(saved?.current_tool, body.side)};
       }
-      throw refuse(path);
+      return null;
     }
-    if (path === '/api/boards') return (await snapshot('*', '*', '/api/boards')) || {boards: []};
+    if (path === '/api/v3/home') return home();
     if (path === '/api/measurements') {
       if (params.get('run')) throw new Error(OLD_RUN);
-      const saved = await snapshot(board, side, '/api/measurements');
-      if (!saved) throw new Error('No saved runs have been shared for this side yet.');
-      return saved;
+      return shared(board, side, '/api/measurements', 'This side’s saved runs list');
     }
     if (path === '/api/measurements/overview') {
-      if ((params.get('tool') || 'huntron') !== 'huntron' || (params.get('kind') || 'iv') !== 'iv') throw new Error('Saved signatures are available for the Huntron IV tool.');
+      if ((params.get('tool') || 'huntron') !== 'huntron' || (params.get('kind') || 'iv') !== 'iv') throw new Error('Saved signatures are available for the Huntron IV tool on this website.');
       const reference = params.get('reference_connection') || 'GND';
       const [records, meta] = await Promise.all([rows(side, reference), snapshot(board, side, 'overview:' + reference)]);
       return overview(records.values(), meta, params, board);
@@ -204,46 +264,58 @@
       return {run: withoutRunLinks(saved?.run ?? null), current_tool: viewerTool(saved?.current_tool, side)};
     }
     if (path === '/api/board-heights') {
-      const saved = await snapshot(board, side, '/api/board-heights');
-      if (!saved) throw new Error('This side’s saved needle clearance has not been shared yet.');
+      const saved = await shared(board, side, '/api/board-heights', 'This side’s saved needle clearance');
       // The cell names its own photo file; here the same side's photo is the shared copy on the page.
-      if (!saved.photo_url) return clearance(saved, null);
-      // The board view may still be drawing it when the clearance is first read.
-      let photo = null;
-      for (let wait = 0; !photo && wait < 50; wait++) {
-        photo = document.querySelector('img[alt="' + side + '"]')?.src;
-        if (!photo) await new Promise(done => setTimeout(done, 100));
-      }
-      return clearance(saved, photo);
+      // V3 draws it as the photograph's image; its address is the signed shared copy.
+      const photo = document.querySelector('svg[data-side="' + side + '"] image')?.getAttribute('href') || null;
+      return clearance(saved, saved.photo_url ? photo : null);
     }
-    if (path === '/api/test-plans' && !params.get('plan')) {
-      const saved = await snapshot(board, side, '/api/test-plans');
-      if (!saved) throw new Error('This side’s saved tests have not been shared yet.');
-      return saved;
-    }
-    if (![...ANSWERED, ...BOARD_EDITS, ...ROBOT_CALLS].includes(path)) console.error('The website does not know the call ' + path);
-    return Promise.reject(new Error(BOARD_EDITS.includes(path) ? EDIT_ONLY : ROBOT_ONLY));
+    if (path === '/api/test-plans' && !params.get('plan')) return shared(board, side, '/api/test-plans', 'This side’s saved tests');
+    if (path === '/api/test-plans') throw new Error(CELL_ONLY);
+    if (BOARD_WIDE.includes(path)) return shared(board, '*', path, 'This board’s ' + path.split('/').pop().replace('-', ' '));
+    // Per side: chip facts, chip places, nets, connections, the tests' point names.
+    return shared(board, side, path, 'This side’s ' + path.split('/').pop().replace('-', ' '));
   }
 
   // A press the website refuses says why where the person is looking, not only in a panel's note.
   let flash = null;
-  function refuse(path) {
-    const text = BOARD_EDITS.includes(path) ? EDIT_ONLY : ROBOT_ONLY;
+  function refuse(text) {
     flash = {text, until: Date.now() + 6000};
     say();
     setTimeout(say, 6100);
-    return new Error(text);
   }
 
+  const reply = (status, body) => new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
+  const plainFetch = window.fetch.bind(window);
+  // V3's one way to its service (api.js captures this fetch when it starts, after this file).
+  window.fetch = async function (input, init) {
+    const url = String(typeof input === 'string' ? input : (input && input.url) || '');
+    const address = new URL(url, location.href), path = address.pathname;
+    if (!path.startsWith('/api/')) return plainFetch(input, init);
+    const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    const kind = kindOf(method, path);
+    if (kind === 'quiet') return reply(200, {});
+    let body = null;
+    try { body = method === 'POST' ? JSON.parse((init && init.body) || '{}') : null; } catch (error) { body = {}; }
+    // The tool shown is this person's own choice on the website (as before): answered, not refused.
+    const ownTool = path === '/api/app-verification' && body && body.action === 'set_tool';
+    if (kind !== 'answered' && !ownTool) {
+      if (kind === null) console.error('The website does not know the call ' + method + ' ' + path);
+      const text = reasonOf(kind);
+      // A press shows its refusal at once where the person looks; the page's own reads fill their place on the screen.
+      if (method === 'POST') refuse(text);
+      return reply(400, {code: 'website', message: text});
+    }
+    try {
+      return reply(200, await answer(method, path, address.searchParams, body));
+    } catch (error) {
+      return reply(400, {code: 'website', message: (error && error.message) || String(error)});
+    }
+  };
+
   // ---- keeping current ---------------------------------------------------------------------------
-  function redraw(changed) {
-    const view = window.boardMeasurements;
-    if (!view) return;
-    if (changed.readings || changed.rows) view.pointReadings?.clear();
-    if (changed.rows && view.view?.state?.setupStep === 'signatures') view.loadSignatures(true);
-    if (changed.runs) view.refresh();
-    view.view?.setState({});
-  }
+  // V3 reads its answers when a screen opens; a change saved on a cell is held here at once and the line offers to show it.
+  function changedHere() { fresh = true; say(); }
 
   function applySnapshot(record) {
     const key = [record.stand_id, record.side, record.path].join('|');
@@ -260,7 +332,8 @@
     if (!newest) return;
     if (refreshing) return refreshing;
     refreshing = (async () => {
-      const since = new Date(Date.parse(newest) - LOOK_BACK_MS).toISOString(), changed = {};
+      const since = new Date(Date.parse(newest) - LOOK_BACK_MS).toISOString();
+      let changed = false;
       const [rowsFound, snapsFound, readingsFound] = await Promise.all([
         sb.from('point_rows').select('side,reference_connection,point_id,ord,grp,eligible,row,updated_at').eq('stand_id', board).gt('updated_at', since).limit(1000),
         sb.from('snapshots').select('stand_id,side,path,body,updated_at').in('stand_id', [board, '*']).gt('updated_at', since).limit(1000),
@@ -268,17 +341,17 @@
       for (const found of [rowsFound, snapsFound, readingsFound]) if (found.error) throw fail(found.error);
       // The database answers at most 1,000 rows at once; a full answer may have left some out, so
       // the whole set is read again when next shown.
-      if (rowsFound.data.length >= 1000) { rowSets.clear(); changed.rows = true; rowsFound.data = []; }
-      if (readingsFound.data.length >= 1000) { readingSets.clear(); changed.readings = true; readingsFound.data = []; }
-      if (snapsFound.data.length >= 1000) { snaps.clear(); changed.runs = changed.rows = true; snapsFound.data = []; }
-      for (const record of rowsFound.data) { await applyRow(record); changed.rows = true; }
+      if (rowsFound.data.length >= 1000) { rowSets.clear(); changed = true; rowsFound.data = []; }
+      if (readingsFound.data.length >= 1000) { readingSets.clear(); changed = true; readingsFound.data = []; }
+      if (snapsFound.data.length >= 1000) { snaps.clear(); changed = true; snapsFound.data = []; }
+      for (const record of rowsFound.data) { await applyRow(record); changed = true; }
       for (const record of snapsFound.data) {
+        const key = [record.stand_id, record.side, record.path].join('|');
+        if (snaps.has(key) && JSON.stringify(record.body) !== JSON.stringify(await snaps.get(key).catch(() => null))) changed = true;
         applySnapshot(record);
-        if (record.path === '/api/measurements') changed.runs = true;
-        if (record.path.startsWith('overview:')) changed.rows = true;
       }
-      for (const record of readingsFound.data) { readingSets.delete(record.side + '|' + record.point_id); seen(record.updated_at); changed.readings = true; }
-      if (changed.rows || changed.runs || changed.readings) redraw(changed);
+      for (const record of readingsFound.data) { readingSets.delete(record.side + '|' + record.point_id); seen(record.updated_at); changed = true; }
+      if (changed) changedHere();
     })().finally(() => { refreshing = null; });
     return refreshing;
   }
@@ -290,16 +363,16 @@
     if (table === 'point_rows') {
       const key = old.side + '|' + old.reference_connection;
       if (rowSets.has(key)) (await rowSets.get(key).catch(() => new Map())).delete(old.point_id);
-      redraw({rows: true});
     }
-    if (table === 'readings') { for (const key of [...readingSets.keys()]) readingSets.delete(key); redraw({readings: true}); }
+    if (table === 'readings') readingSets.clear();
+    changedHere();
   }
 
   // ---- the one line that says when this page is not current --------------------------------------
   const line = document.createElement('div');
   line.id = 'stand-freshness';
   line.setAttribute('role', 'status');
-  line.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:200;max-width:calc(100vw - 32px);' +
+  line.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:2147483001;max-width:calc(100vw - 32px);' +
     'padding:10px 14px;border-radius:8px;background:#302719;border:1px solid #a4772b;color:#f6c177;font:14px Arial,sans-serif;' +
     'display:none;align-items:center;gap:12px;box-shadow:0 8px 30px #0008';
   function say() {
@@ -307,6 +380,7 @@
     if (flash && Date.now() < flash.until) text = flash.text;
     else if (revision !== C.revision) { text = 'A newer version of this board was published.'; action = ['Reload', () => location.reload()]; }
     else if (!online) text = 'Offline · reconnecting. Results may be out of date.';
+    else if (fresh) { text = 'New results were saved on a robot cell.'; action = ['Show them', () => location.reload()]; }
     else {
       for (const cell of cells.values()) {
         if (Date.now() - Date.parse(cell.updated_at) > CELL_STALE_MS) continue;
@@ -322,7 +396,8 @@
       line.append(button);
     }
     line.style.display = text ? 'flex' : 'none';
-    if (text && !line.isConnected) document.body?.append(line);
+    // V3 puts a new document in place once it has unpacked: the line goes back on the page that shows.
+    if (text && !line.isConnected && document.body) document.body.append(line);
   }
 
   function listen() {
@@ -352,27 +427,9 @@
     // The browser knows a lost network before the live channel's heartbeat does.
     window.addEventListener('offline', () => { online = false; say(); });
     window.addEventListener('online', () => catchUp().then(() => { online = true; say(); }).catch(() => {}));
-    setInterval(() => { if (!document.hidden) catchUp().catch(() => {}); }, SAFETY_MS);
+    setInterval(() => { if (!document.hidden) catchUp().catch(() => {}); say(); }, SAFETY_MS);
   }
 
-  // The board list lives on the website's home page, not the cell's.
-  document.addEventListener('click', event => {
-    const link = event.target.closest?.('a[href="/board-view.html"]');
-    if (link) { event.preventDefault(); location.href = 'index.html'; }
-  }, true);
-
-  // Known repairs of this board type has its own page on the website (fixes.html): one press from the board.
-  const repairs = Object.assign(document.createElement('a'), {id: 'stand-known-repairs', href: 'fixes.html?board=' + encodeURIComponent(board), textContent: 'Known repairs'});
-  repairs.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:190;min-height:44px;display:inline-flex;align-items:center;padding:8px 14px;' +
-    'border-radius:8px;background:#1d4ed8;color:#fff;font:600 14px Arial,sans-serif;text-decoration:none;box-shadow:0 8px 30px #0008';
-  (function place() { if (document.body) document.body.append(repairs); else setTimeout(place, 200); })();
-  // This page's own "Known repairs" tab lists guides typed into one cell's notebook, which no longer holds any
-  // (they are the shared fixes now): on the website the tab opens the real list.
-  document.addEventListener('click', event => {
-    const tab = event.target.closest?.('button, a');
-    if (tab && tab !== repairs && tab.textContent.trim() === 'Known repairs') { event.preventDefault(); event.stopPropagation(); location.href = repairs.href; }
-  }, true);
-
-  window.TM5S_REMOTE = {request, refuse, catchUp, state: () => ({online, newest, revision})};
+  window.TM5S_REMOTE = {refuse, catchUp, kindOf, state: () => ({online, newest, revision})};
   listen();
 })();

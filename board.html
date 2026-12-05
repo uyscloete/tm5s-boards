@@ -20,8 +20,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="site.js"></script>
 <script>
-// Opens the newest published Board View page of a board from the shared store (TM5S stand_sync) and
-// runs it with the website's answers (remote.js) in place of a robot cell's service.
+// Opens the newest published Board View V3 page of a board from the shared store (TM5S stand_sync, J23) and
+// runs it with the website's answers (remote.js) in place of a robot cell's service; ?side= opens that side.
 
 (async () => {
   const say = (text, home) => {
@@ -44,7 +44,8 @@
     const names = [...new Set(html.match(/stand-asset:[0-9a-f]{64}\.(?:jpg|pdf)/g) || [])].map(mark => mark.slice('stand-asset:'.length));
     const links = await tm5sSignedLinks(sb, names);
     html = html.replace(/stand-asset:([0-9a-f]{64}\.(?:jpg|pdf))/g, (mark, name) => links[name] || mark);
-    const config = {url: TM5S_SITE.url, anonKey: TM5S_SITE.anonKey, board: stand.id, revision: stand.revision};
+    const config = {url: TM5S_SITE.url, anonKey: TM5S_SITE.anonKey, board: stand.id, revision: stand.revision,
+      side: ['Front', 'Reverse'].includes(params.get('side')) ? params.get('side') : null};
     // The Supabase library loaded above stays on this window when the page is replaced.
     const head = '<script>window.TM5S_REMOTE_CONFIG=' + JSON.stringify(config).replace(/</g, '\\u003c') + ';<\/script>' +
       '<script src="remote.js?v=' + encodeURIComponent(TM5S_SITE.version || '') + '"><\/script>';
