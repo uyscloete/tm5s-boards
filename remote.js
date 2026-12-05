@@ -157,6 +157,8 @@
 
   // ---- the shared copy, held in this tab ---------------------------------------------------------
   const C = window.TM5S_REMOTE_CONFIG, sb = window.supabase.createClient(C.url, C.anonKey), board = C.board;
+  // A table's name in the website's home: the Tech KB's are tm5s_ prefixed (stand_sync HOMES, TM5S_WEBSITE_HOME).
+  const T = name => (C.prefix || '') + name;
   // V3 opens another board or Home at this page (core.js go()), not at the cell's /board-view-v3.html.
   window.TM5S_PAGE = 'board.html';
   // The side the address names opens (board_view_v3.WEBSITE_SIDE reads it as the page starts).
@@ -176,7 +178,7 @@
   }
   function snapshot(stand, side, path) {
     return remember(snaps, [stand, side, path].join('|'), async () => {
-      const {data, error} = await sb.from('snapshots').select('body,updated_at').eq('stand_id', stand).eq('side', side).eq('path', path).maybeSingle();
+      const {data, error} = await sb.from(T('snapshots')).select('body,updated_at').eq('stand_id', stand).eq('side', side).eq('path', path).maybeSingle();
       if (error) throw error;
       seen(data?.updated_at);
       return data ? data.body : null;
@@ -190,7 +192,7 @@
   function rows(side, reference) {
     return remember(rowSets, side + '|' + reference, async () => {
       // The first page says how many there are; the rest are read at once, not one after another.
-      const read = (from, count) => sb.from('point_rows').select('point_id,ord,grp,eligible,row,updated_at', count ? {count: 'exact'} : undefined)
+      const read = (from, count) => sb.from(T('point_rows')).select('point_id,ord,grp,eligible,row,updated_at', count ? {count: 'exact'} : undefined)
         .eq('stand_id', board).eq('side', side).eq('reference_connection', reference).order('ord').range(from, from + 199);
       const first = await read(0, true);
       if (first.error) throw first.error;
@@ -205,7 +207,7 @@
   }
   function readings(side, pointId) {
     return remember(readingSets, side + '|' + pointId, async () => {
-      const {data, error} = await sb.from('readings').select('tool,kind,reference_connection,power_state,entry,updated_at')
+      const {data, error} = await sb.from(T('readings')).select('tool,kind,reference_connection,power_state,entry,updated_at')
         .eq('stand_id', board).eq('side', side).eq('point_id', pointId);
       if (error) throw error;
       data.forEach(row => seen(row.updated_at));
@@ -222,7 +224,7 @@
   // The boards list for V3's board picker: the shared boards only, each side's photo the shared thumbnail.
   async function home() {
     const saved = await shared('*', '*', '/api/v3/home', 'The boards list');
-    const {data: stands, error} = await sb.from('stands').select('id,thumbnails');
+    const {data: stands, error} = await sb.from(T('stands')).select('id,thumbnails');
     if (error) throw fail(error);
     const thumbs = Object.fromEntries((stands || []).map(row => [row.id, row.thumbnails || {}]));
     const names = [...new Set(Object.values(thumbs).flatMap(t => Object.values(t)))];
@@ -335,9 +337,9 @@
       const since = new Date(Date.parse(newest) - LOOK_BACK_MS).toISOString();
       let changed = false;
       const [rowsFound, snapsFound, readingsFound] = await Promise.all([
-        sb.from('point_rows').select('side,reference_connection,point_id,ord,grp,eligible,row,updated_at').eq('stand_id', board).gt('updated_at', since).limit(1000),
-        sb.from('snapshots').select('stand_id,side,path,body,updated_at').in('stand_id', [board, '*']).gt('updated_at', since).limit(1000),
-        sb.from('readings').select('side,point_id,updated_at').eq('stand_id', board).gt('updated_at', since).limit(1000)]);
+        sb.from(T('point_rows')).select('side,reference_connection,point_id,ord,grp,eligible,row,updated_at').eq('stand_id', board).gt('updated_at', since).limit(1000),
+        sb.from(T('snapshots')).select('stand_id,side,path,body,updated_at').in('stand_id', [board, '*']).gt('updated_at', since).limit(1000),
+        sb.from(T('readings')).select('side,point_id,updated_at').eq('stand_id', board).gt('updated_at', since).limit(1000)]);
       for (const found of [rowsFound, snapsFound, readingsFound]) if (found.error) throw fail(found.error);
       // The database answers at most 1,000 rows at once; a full answer may have left some out, so
       // the whole set is read again when next shown.
@@ -401,19 +403,19 @@
   }
 
   function listen() {
-    sb.from('cells').select('*').then(({data}) => { (data || []).forEach(cell => cells.set(cell.id, cell)); say(); });
+    sb.from(T('cells')).select('*').then(({data}) => { (data || []).forEach(cell => cells.set(cell.id, cell)); say(); });
     sb.channel('stand-' + board)
-      .on('postgres_changes', {event: '*', schema: 'public', table: 'point_rows', filter: 'stand_id=eq.' + board},
+      .on('postgres_changes', {event: '*', schema: 'public', table: T('point_rows'), filter: 'stand_id=eq.' + board},
         change => change.eventType === 'DELETE' ? removed('point_rows', change.old) : soon())
-      .on('postgres_changes', {event: '*', schema: 'public', table: 'readings', filter: 'stand_id=eq.' + board},
+      .on('postgres_changes', {event: '*', schema: 'public', table: T('readings'), filter: 'stand_id=eq.' + board},
         change => change.eventType === 'DELETE' ? removed('readings', change.old) : soon())
-      .on('postgres_changes', {event: '*', schema: 'public', table: 'snapshots', filter: 'stand_id=eq.' + board}, soon)
-      .on('postgres_changes', {event: '*', schema: 'public', table: 'snapshots', filter: 'stand_id=eq.*'}, soon)
-      .on('postgres_changes', {event: '*', schema: 'public', table: 'cells'}, change => {
+      .on('postgres_changes', {event: '*', schema: 'public', table: T('snapshots'), filter: 'stand_id=eq.' + board}, soon)
+      .on('postgres_changes', {event: '*', schema: 'public', table: T('snapshots'), filter: 'stand_id=eq.*'}, soon)
+      .on('postgres_changes', {event: '*', schema: 'public', table: T('cells')}, change => {
         if (change.new?.id) cells.set(change.new.id, change.new);
         say();
       })
-      .on('postgres_changes', {event: 'UPDATE', schema: 'public', table: 'stands', filter: 'id=eq.' + board}, change => {
+      .on('postgres_changes', {event: 'UPDATE', schema: 'public', table: T('stands'), filter: 'id=eq.' + board}, change => {
         if (change.new?.revision) revision = change.new.revision;
         say();
       })

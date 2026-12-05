@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://wncvshuagzkoebhqoira.supabase.co" crossorigin>
+<link rel="preconnect" href="https://hphfrhtswlififextwyp.supabase.co" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <title>Board View</title>
 <style>
@@ -31,11 +32,11 @@
   };
   try {
     const params = new URLSearchParams(location.search), board = params.get('board');
-    const sb = supabase.createClient(TM5S_SITE.url, TM5S_SITE.anonKey);
+    const sb = tm5sClient();
     const {data: {session}} = await sb.auth.getSession();
     if (!session) { location.replace('index.html?next=' + encodeURIComponent(location.pathname + location.search)); return; }
     if (!board) { location.replace('index.html'); return; }
-    const {data: stand, error} = await sb.from('stands').select('id,revision,page_path').eq('id', board).maybeSingle();
+    const {data: stand, error} = await sb.from(tm5sTable('stands')).select('id,revision,page_path').eq('id', board).maybeSingle();
     if (error) throw error;
     if (!stand) { say('This board has not been shared from a robot cell.', true); return; }
     say('Opening ' + stand.id + '…');
@@ -44,7 +45,8 @@
     const names = [...new Set(html.match(/stand-asset:[0-9a-f]{64}\.(?:jpg|pdf)/g) || [])].map(mark => mark.slice('stand-asset:'.length));
     const links = await tm5sSignedLinks(sb, names);
     html = html.replace(/stand-asset:([0-9a-f]{64}\.(?:jpg|pdf))/g, (mark, name) => links[name] || mark);
-    const config = {url: TM5S_SITE.url, anonKey: TM5S_SITE.anonKey, board: stand.id, revision: stand.revision,
+    // prefix: the home's table names (site.js tm5sTable); empty on Test Stands.
+    const config = {url: TM5S_SITE.url, anonKey: TM5S_SITE.anonKey, prefix: TM5S_SITE.prefix || '', board: stand.id, revision: stand.revision,
       side: ['Front', 'Reverse'].includes(params.get('side')) ? params.get('side') : null};
     // The Supabase library loaded above stays on this window when the page is replaced.
     const head = '<script>window.TM5S_REMOTE_CONFIG=' + JSON.stringify(config).replace(/</g, '\\u003c') + ';<\/script>' +

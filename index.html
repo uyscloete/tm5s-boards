@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://wncvshuagzkoebhqoira.supabase.co" crossorigin>
+<link rel="preconnect" href="https://hphfrhtswlififextwyp.supabase.co" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <title>TM5S Boards</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230f1724'/%3E%3Crect x='30' y='30' width='40' height='40' rx='6' fill='%234299e1'/%3E%3C/svg%3E">
@@ -87,16 +88,20 @@
 <script src="site.js"></script>
 <script>
 // The website's home: sign in, then every board a robot cell has shared, newest data first.
-const sb = supabase.createClient(TM5S_SITE.url, TM5S_SITE.anonKey);
+const sb = tm5sClient();
 const $ = id => document.getElementById(id);
 const next = new URLSearchParams(location.search).get('next');
 // Sign in with Zoho shows only where the shop has set it up: stands sso-add, then TM5S_STANDS_SSO_DOMAIN in config.js.
 const sso = TM5S_SITE.sso && TM5S_SITE.sso.domain ? TM5S_SITE.sso : null;
+// The Tech KB as home (TM5S_WEBSITE_HOME=tech-kb, J73): Sign in with Zoho is the Tech KB's own Supabase Auth provider
+// custom:zoho (site.js tm5sSignInWithZoho), then the staff check. The two older ways below are the Test Stands'
+// and are kept, behind the same switch, until Test Stands is retired.
+const techKb = TM5S_SITE.signin && TM5S_SITE.signin.provider ? TM5S_SITE.signin : null;
 // The website's own Zoho sign-in (TM5S tools/stand-site/functions/zoho-sign-in): Zoho, then Zoho Desk says who signed
 // in, then this website's staff list decides, and the person comes back here with a one-time sign-in token.
-const zoho = TM5S_SITE.zoho && TM5S_SITE.zoho.start ? TM5S_SITE.zoho : null;
+const zoho = !techKb && TM5S_SITE.zoho && TM5S_SITE.zoho.start ? TM5S_SITE.zoho : null;
 const arrived = new URLSearchParams(location.hash.replace(/^#/, ''));
-const oneTime = arrived.get('type') === 'magiclink' ? arrived.get('token_hash') : null;
+const oneTime = !techKb && arrived.get('type') === 'magiclink' ? arrived.get('token_hash') : null;
 if (oneTime) history.replaceState(null, '', location.pathname + location.search);
 let arriveError = '';
 // Zoho or the shared project sends a refused sign-in back here with its reason in the address.
@@ -105,7 +110,7 @@ const refused = new URLSearchParams(location.hash.replace(/^#/, '')).get('error_
 if (refused) history.replaceState(null, '', location.pathname + (next ? '?next=' + encodeURIComponent(next) : ''));
 
 function signinForm(withPassword) {
-  const withZoho = !!(zoho || sso);
+  const withZoho = !!(techKb || zoho || sso);
   $('zoho').hidden = !withZoho; $('zoho-note').hidden = !withZoho || withPassword;
   $('use-password').hidden = !withZoho || withPassword;
   $('password-fields').hidden = withZoho && !withPassword;
@@ -122,11 +127,20 @@ async function show() {
   const {data: {session}} = await sb.auth.getSession();
   $('signin').hidden = !!session; $('list').hidden = !session; $('signout').hidden = !session;
   $('who').textContent = session ? session.user.email : '';
-  if (!session) { signinForm(false); ((zoho || sso) ? $('zoho') : $('email')).focus(); return; }
+  if (!session) { signinForm(false); ((techKb || zoho || sso) ? $('zoho') : $('email')).focus(); return; }
+  if (techKb) {
+    // Signed in to the Tech KB is not yet let in: only an active member of the ECU Pro staff list (kb_staff) is.
+    const staff = await tm5sStaffCheck(sb);
+    if (!staff.ok) {
+      if (staff.out) { arriveError = staff.why; await sb.auth.signOut(); show(); return; }
+      $('list-error').textContent = 'Not let in yet: ' + staff.why;
+      return;
+    }
+  }
   // Back to the board that asked for a sign-in.
   const back = next && next.match(/(board|fixes)\.html\?.*$/);
   if (back) { location.replace(back[0]); return; }
-  const {data: stands, error} = await sb.from('stands').select('id,name,part_number,revision,thumbnails,counts,updated_at').order('name');
+  const {data: stands, error} = await sb.from(tm5sTable('stands')).select('id,name,part_number,revision,thumbnails,counts,updated_at').order('name');
   if (error) { $('list-error').textContent = 'Boards could not be loaded: ' + error.message; return; }
   const names = [...new Set(stands.flatMap(stand => Object.values(stand.thumbnails || {})))];
   const links = await tm5sSignedLinks(sb, names).catch(() => ({}));
@@ -158,7 +172,7 @@ async function show() {
     return entry;
   }));
   filter();
-  const {data: cells} = await sb.from('cells').select('*').order('id');
+  const {data: cells} = await sb.from(tm5sTable('cells')).select('*').order('id');
   $('cells').replaceChildren(...(cells || []).map(cell => {
     const row = document.createElement('div');
     const problem = cell.message || cell.pending > 0;
@@ -190,6 +204,11 @@ $('zoho').onclick = async () => {
   if (zoho) { location.href = zoho.start + (next ? '?next=' + encodeURIComponent(next) : ''); return; }
   // Back to this page, keeping the board that asked for a sign-in.
   const back = location.origin + location.pathname + (next ? '?next=' + encodeURIComponent(next) : '');
+  if (techKb) {
+    try { await tm5sSignInWithZoho(sb, back); }
+    catch (error) { $('zoho').disabled = false; $('signin-error').textContent = 'Not signed in: ' + (error.message || error); }
+    return;
+  }
   const {data, error} = await sb.auth.signInWithSSO({domain: sso.domain, options: {redirectTo: back}});
   if (error || !data || !data.url) {
     $('zoho').disabled = false;

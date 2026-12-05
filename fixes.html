@@ -70,15 +70,18 @@
 <div id="fresh" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="site.js"></script>
 <script>
 // Known repairs of one board type, for every signed-in tech: the fixes people and their chats wrote (kb_board_fixes),
 // the cell's fault patterns (kb_design_known_faults) and every recorded repair (kb_design_repairs). They live in the
-// shop's Tech KB project; this page reads them with the sign-in of the boards website (the Tech KB accepts it for
-// these three tables only) and listens for changes, so a fix saved a moment ago is here without a reload.
+// shop's Tech KB project; this page reads them with the sign-in of the boards website and listens for changes, so a fix
+// saved a moment ago is here without a reload. Test Stands as home: the Tech KB accepts that project's sign-in for these
+// three tables only. Tech KB as home (TM5S_WEBSITE_HOME=tech-kb): the sign-in is the Tech KB's own, KB is the same
+// project, and the rule is the staff one (docs/supabase/20261205120000_tech_kb_tm5s_tables.sql).
 (async () => {
   const $ = id => document.getElementById(id), el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? {className: cls} : {}, text == null ? {} : {textContent: text});
   const board = new URLSearchParams(location.search).get('board');
-  const sb = supabase.createClient(TM5S_SITE.url, TM5S_SITE.anonKey);
+  const sb = tm5sClient();
   const {data: {session}} = await sb.auth.getSession();
   if (!session) { location.replace('index.html?next=' + encodeURIComponent(location.pathname + location.search)); return; }
   if (!board) { location.replace('index.html'); return; }
