@@ -161,6 +161,8 @@
   const T = name => (C.prefix || '') + name;
   // V3 opens another board or Home at this page (core.js go()), not at the cell's /board-view-v3.html.
   window.TM5S_PAGE = 'board.html';
+  // V3 shows its own grey not-connected look here (core.js WEBSITE), not that a cell did not answer.
+  window.TM5S_WEBSITE = true;
   // The side the address names opens (board_view_v3.WEBSITE_SIDE reads it as the page starts).
   window.TM5S_REMOTE_SIDE = C.side || null;
   const snaps = new Map(), rowSets = new Map(), readingSets = new Map(), cells = new Map();
